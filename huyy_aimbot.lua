@@ -316,8 +316,10 @@ local function tryBuild(label, fn)
     end
 end
 
+local SearchMap = setmetatable({}, { __mode = "k" })
+
 function Lib:register(tab, frame, searchText)
-    frame.SearchText = searchText or ""
+    SearchMap[frame] = searchText or ""
     table.insert(tab.Rows, frame)
 end
 
@@ -326,7 +328,7 @@ function Lib:Filter(text)
     if not tab then return end
     text = (text or ""):lower()
     for _, row in ipairs(tab.Rows) do
-        local t = (row.SearchText or ""):lower()
+        local t = (SearchMap[row] or ""):lower()
         row.Visible = (text == "") or (t:find(text, 1, true) ~= nil)
     end
 end
@@ -695,7 +697,7 @@ function Lib:Label(tab, text)
     return {
         Set = function(_, t)
             lbl.Text = t
-            lbl.SearchText = t
+            SearchMap[lbl] = t
         end,
     }
 end
