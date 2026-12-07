@@ -1,14 +1,33 @@
 --// ===================== SERVICES =====================
-local Players     = game:GetService("Players")
-local RunService  = game:GetService("RunService")
-local UIS         = game:GetService("UserInputService")
-local Workspace   = game:GetService("Workspace")
-local LocalPlayer = Players.LocalPlayer
-local Camera      = Workspace.CurrentCamera or Workspace:WaitForChild("CurrentCamera")
+local Players      = game:GetService("Players")
+local RunService   = game:GetService("RunService")
+local UIS          = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Workspace    = game:GetService("Workspace")
+local LocalPlayer  = Players.LocalPlayer
+local Camera       = Workspace.CurrentCamera or Workspace:WaitForChild("CurrentCamera")
+
+--// an script cu neu chay lai
+pcall(function()
+    local holder = (type(gethui) == "function") and gethui() or game:GetService("CoreGui")
+    local old = holder:FindFirstChild("HuyyAimbot")
+    if old then old:Destroy() end
+end)
+pcall(function() RunService:UnbindFromRenderStep("HuyyAim") end)
 
 local Loaded      = true
 local Connections = {}
 local function On(c) table.insert(Connections, c) return c end
+
+local function tween(inst, props, time)
+    pcall(function()
+        TweenService:Create(
+            inst,
+            TweenInfo.new(time or 0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            props
+        ):Play()
+    end)
+end
 
 --// ===================== CONFIG =====================
 local CFG = {
@@ -39,6 +58,7 @@ local CFG = {
 
 local DefaultWS, DefaultJP = 16, 50
 local UIRefs = {}
+local HeldKeys = {}
 
 --// ===================== PERSIST: FRIEND LIST =====================
 local Friends = {}
@@ -76,7 +96,8 @@ task.spawn(function()
         for _, d in ipairs(Workspace:GetDescendants()) do
             if d:IsA("BasePart") then
                 local n = d.Name:lower()
-                if n:find("safe") or n:find("lobby") or n:find("spawn") then
+                local smallEnough = d.Size.X <= 300 and d.Size.Y <= 300 and d.Size.Z <= 300
+                if smallEnough and (n:find("safe") or n:find("lobby") or n:find("spawn")) then
                     table.insert(found, d)
                 end
             end
@@ -103,6 +124,25 @@ local function inSafeZone(pos)
     end
     return false
 end
+
+--// ===================== MODEL CACHE =====================
+local ModelCache = {}
+
+task.spawn(function()
+    while Loaded do
+        local list = {}
+        for _, d in ipairs(Workspace:GetDescendants()) do
+            if d:IsA("Model") then
+                local hum = d:FindFirstChildOfClass("Humanoid")
+                if hum and d:FindFirstChild("HumanoidRootPart") then
+                    table.insert(list, d)
+                end
+            end
+        end
+        ModelCache = list
+        task.wait(0.5)
+    end
+end)
 
 --// ===================== CORE: TARGET / AIM =====================
 local function parseSkillKeys(str)
@@ -148,26 +188,18 @@ local function getNearestTarget()
     local center = cam.ViewportSize * 0.5
     local best, bestScore = nil, math.huge
 
-    local containers = { Workspace }
-    for _, n in ipairs({"Enemies", "NPC", "Monsters"}) do
-        local f = Workspace:FindFirstChild(n)
-        if f then table.insert(containers, f) end
-    end
-
-    for _, c in ipairs(containers) do
-        for _, m in ipairs(c:GetChildren()) do
-            if isValidModel(m) then
-                local part = getTargetPart(m)
-                if part then
-                    local dist = (part.Position - root.Position).Magnitude
-                    if dist <= CFG.AimDistance and not inSafeZone(part.Position) then
-                        local sp, vis = cam:WorldToViewportPoint(part.Position)
-                        if vis then
-                            local score = (Vector2.new(sp.X, sp.Y) - center).Magnitude
-                            if score < bestScore then
-                                bestScore = score
-                                best = part
-                            end
+    for _, m in ipairs(ModelCache) do
+        if isValidModel(m) then
+            local part = getTargetPart(m)
+            if part then
+                local dist = (part.Position - root.Position).Magnitude
+                if dist <= CFG.AimDistance and not inSafeZone(part.Position) then
+                    local sp, vis = cam:WorldToViewportPoint(part.Position)
+                    if vis then
+                        local score = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                        if score < bestScore then
+                            bestScore = score
+                            best = part
                         end
                     end
                 end
@@ -175,6 +207,24 @@ local function getNearestTarget()
         end
     end
     return best
+end
+
+local function countTargets()
+    local myChar = LocalPlayer.Character
+    local root = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    if not root then return 0 end
+    local n = 0
+    for _, m in ipairs(ModelCache) do
+        if isValidModel(m) then
+            local part = getTargetPart(m)
+            if part
+                and (part.Position - root.Position).Magnitude <= CFG.AimDistance
+                and not inSafeZone(part.Position) then
+                n = n + 1
+            end
+        end
+    end
+    return n
 end
 
 local function aimAt(part, snap)
@@ -267,13 +317,15 @@ local C = {
     Panel   = Color3.fromRGB(24, 25, 29),
     Dark    = Color3.fromRGB(18, 19, 22),
     Row     = Color3.fromRGB(30, 31, 36),
-    RowHov  = Color3.fromRGB(40, 42, 48),
+    RowHov  = Color3.fromRGB(42, 44, 50),
+    Page    = Color3.fromRGB(16, 17, 20),
     Gold    = Color3.fromRGB(255, 197, 61),
     GoldDim = Color3.fromRGB(190, 145, 45),
     Teal    = Color3.fromRGB(64, 208, 186),
     Text    = Color3.fromRGB(240, 240, 243),
     Sub     = Color3.fromRGB(148, 150, 158),
     Red     = Color3.fromRGB(240, 95, 95),
+    Line    = Color3.fromRGB(255, 255, 255),
 }
 
 local function New(class, props)
@@ -286,7 +338,7 @@ local function New(class, props)
 end
 
 local function Corner(inst, r)
-    return New("UICorner", { CornerRadius = UDim.new(0, r or 8) }, inst)
+    return New("UICorner", { CornerRadius = UDim.new(0, r or 10) }, inst)
 end
 
 local function Stroke(inst, color, transp, thick)
@@ -297,9 +349,8 @@ local function Stroke(inst, color, transp, thick)
     }, inst)
 end
 
-local function Hover(row, enter, leave)
-    row.MouseEnter:Connect(function() row.BackgroundColor3 = enter end)
-    row.MouseLeave:Connect(function() row.BackgroundColor3 = leave end)
+local function Hairline(inst)
+    return Stroke(inst, C.Line, 0.93, 1)
 end
 
 local Lib = {}
@@ -345,9 +396,8 @@ function Lib:SelectTab(tab)
     for _, t in ipairs(self.Tabs) do
         local active = (t == tab)
         t.Page.Visible = active
-        t.Button.TextColor3 = active and C.Gold or C.Sub
-        t.Button.BackgroundColor3 = active and C.Row or C.Dark
-        t.Indicator.Visible = active
+        t.Button.BackgroundColor3 = active and C.Gold or C.Dark
+        t.Button.TextColor3 = active and C.BG or C.Sub
     end
     self.ActiveTab = tab
     self:Filter(self.SearchBox.Text)
@@ -355,7 +405,7 @@ end
 
 function Lib:AddTab(name)
     local btn = New("TextButton", {
-        Size = UDim2.fromOffset(108, 28),
+        Size = UDim2.fromOffset(110, 28),
         BackgroundColor3 = C.Dark,
         Text = name,
         Font = Enum.Font.GothamBold,
@@ -365,41 +415,33 @@ function Lib:AddTab(name)
         Parent = self.TabBar,
         LayoutOrder = #self.Tabs + 1,
     })
-    Corner(btn, 7)
-
-    local indicator = New("Frame", {
-        Size = UDim2.new(1, -24, 0, 2),
-        Position = UDim2.new(0, 12, 1, -3),
-        BackgroundColor3 = C.Gold,
-        Visible = false,
-        Parent = btn,
-    })
+    Corner(btn, 8)
 
     local page = New("ScrollingFrame", {
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        Position = UDim2.fromOffset(0, 134),
-        Size = UDim2.new(1, 0, 1, -166),
-        ScrollBarThickness = 4,
+        Position = UDim2.fromOffset(12, 134),
+        Size = UDim2.new(1, -24, 1, -166),
+        ScrollBarThickness = 5,
         ScrollBarImageColor3 = C.GoldDim,
-        ScrollBarImageTransparency = 0.2,
+        ScrollBarImageTransparency = 0.25,
         CanvasSize = UDim2.new(0, 0, 0, 0),
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
         Visible = false,
         Parent = self.Main,
     })
     New("UIPadding", {
-        PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 14),
-        PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12),
+        PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 14),
+        PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10),
     }, page)
     New("UIListLayout", {
-        FillDirection = Enum.FillDirection.Vertical, -- <- bắt buộc: mặc định là Horizontal
+        FillDirection = Enum.FillDirection.Vertical,
         Padding = UDim.new(0, 6),
         SortOrder = Enum.SortOrder.LayoutOrder,
         Parent = page,
     })
 
-    local tab = { Button = btn, Page = page, Indicator = indicator, Rows = {}, Name = name }
+    local tab = { Button = btn, Page = page, Rows = {}, Name = name }
     btn.Activated:Connect(function() self:SelectTab(tab) end)
     table.insert(self.Tabs, tab)
     if #self.Tabs == 1 then self:SelectTab(tab) end
@@ -412,8 +454,12 @@ function Lib:Section(tab, text)
         BackgroundColor3 = C.Panel,
         Parent = tab.Page,
     })
-    Corner(f, 8)
-    Stroke(f, C.Gold, 0.72, 1)
+    Corner(f, 10)
+    Stroke(f, C.Gold, 0.7, 1)
+    New("UIGradient", {
+        Color = ColorSequence.new(Color3.fromRGB(36, 37, 43), Color3.fromRGB(25, 26, 30)),
+        Rotation = 90,
+    }, f)
     New("TextLabel", {
         Size = UDim2.new(1, 0, 1, -4),
         BackgroundTransparency = 1,
@@ -442,7 +488,8 @@ function Lib:Toggle(tab, text, default, cb)
         AutoButtonColor = false,
         Parent = tab.Page,
     })
-    Corner(row, 8)
+    Corner(row, 10)
+    Hairline(row)
 
     New("TextLabel", {
         Size = UDim2.new(1, -76, 1, 0),
@@ -457,13 +504,13 @@ function Lib:Toggle(tab, text, default, cb)
     })
 
     local box = New("Frame", {
-        Size = UDim2.fromOffset(34, 22),
-        Position = UDim2.new(1, -46, 0.5, 0),
+        Size = UDim2.fromOffset(36, 22),
+        Position = UDim2.new(1, -48, 0.5, 0),
         AnchorPoint = Vector2.new(0, 0.5),
         BackgroundColor3 = C.Dark,
         Parent = row,
     })
-    Corner(box, 6)
+    Corner(box, 7)
     local boxStroke = Stroke(box, C.Gold, 0.35, 1.3)
 
     local check = New("TextLabel", {
@@ -472,24 +519,29 @@ function Lib:Toggle(tab, text, default, cb)
         Text = "",
         Font = Enum.Font.GothamBold,
         TextSize = 14,
-        TextColor3 = C.Dark,
+        TextColor3 = C.BG,
         ZIndex = 2,
         Parent = box,
     })
 
     local state = default and true or false
-    local function paint()
-        box.BackgroundColor3 = state and C.Gold or C.Dark
-        boxStroke.Transparency = state and 1 or 0.35
+    local function paint(animate)
+        if animate then
+            tween(box, { BackgroundColor3 = state and C.Gold or C.Dark }, 0.14)
+            tween(boxStroke, { Transparency = state and 1 or 0.35 }, 0.14)
+        else
+            box.BackgroundColor3 = state and C.Gold or C.Dark
+            boxStroke.Transparency = state and 1 or 0.35
+        end
         check.Text = state and "✓" or ""
     end
 
     local obj = {}
     local function set(v, fire)
         v = v and true or false
-        if v == state then paint() return end
+        if v == state then paint(false) return end
         state = v
-        paint()
+        paint(true)
         if fire and cb then cb(state) end
     end
 
@@ -497,8 +549,9 @@ function Lib:Toggle(tab, text, default, cb)
     function obj:Get() return state end
 
     row.Activated:Connect(function() set(not state, true) end)
-    Hover(row, C.RowHov, C.Row)
-    paint()
+    row.MouseEnter:Connect(function() row.BackgroundColor3 = C.RowHov end)
+    row.MouseLeave:Connect(function() row.BackgroundColor3 = C.Row end)
+    paint(false)
     if cb then cb(state) end
     self:register(tab, row, text)
     return obj
@@ -510,7 +563,8 @@ function Lib:Slider(tab, text, min, max, default, cb)
         BackgroundColor3 = C.Row,
         Parent = tab.Page,
     })
-    Corner(row, 8)
+    Corner(row, 10)
+    Hairline(row)
 
     New("TextLabel", {
         Size = UDim2.new(1, -116, 0, 18),
@@ -536,7 +590,7 @@ function Lib:Slider(tab, text, min, max, default, cb)
         TextXAlignment = Enum.TextXAlignment.Center,
         Parent = row,
     })
-    Corner(box, 5)
+    Corner(box, 6)
     Stroke(box, C.Gold, 0.6, 1)
 
     local bar = New("Frame", {
@@ -567,7 +621,7 @@ function Lib:Slider(tab, text, min, max, default, cb)
         Parent = bar,
     })
     Corner(knob, 8)
-    Stroke(knob, C.BG, 0.15, 1.5)
+    Stroke(knob, C.Line, 0.4, 1.5)
 
     local function setValue(v, fire)
         v = math.floor(math.clamp(v, min, max) + 0.5)
@@ -625,7 +679,8 @@ function Lib:Button(tab, text, cb)
         AutoButtonColor = false,
         Parent = tab.Page,
     })
-    Corner(btn, 8)
+    Corner(btn, 10)
+    Hairline(btn)
     local s = Stroke(btn, C.Gold, 1, 1.2)
     btn.MouseEnter:Connect(function()
         s.Transparency = 0.2
@@ -648,7 +703,8 @@ function Lib:InputRow(tab, text, placeholder, cb)
         BackgroundColor3 = C.Row,
         Parent = tab.Page,
     })
-    Corner(row, 8)
+    Corner(row, 10)
+    Hairline(row)
 
     New("TextLabel", {
         Size = UDim2.new(1, -210, 1, 0),
@@ -676,7 +732,7 @@ function Lib:InputRow(tab, text, placeholder, cb)
         ClearTextOnFocus = false,
         Parent = row,
     })
-    Corner(box, 6)
+    Corner(box, 7)
     Stroke(box, C.Gold, 0.6, 1)
     box.FocusLost:Connect(function() if cb then cb(box.Text) end end)
     self:register(tab, row, text)
@@ -696,7 +752,8 @@ function Lib:Label(tab, text)
         TextXAlignment = Enum.TextXAlignment.Left,
         Parent = tab.Page,
     })
-    Corner(lbl, 8)
+    Corner(lbl, 10)
+    Hairline(lbl)
     New("UIPadding", {
         PaddingTop = UDim.new(0, 9), PaddingBottom = UDim.new(0, 9),
         PaddingLeft = UDim.new(0, 13), PaddingRight = UDim.new(0, 13),
@@ -722,6 +779,17 @@ function Lib:Window(cfg)
         Parent = holder,
     })
 
+    --// shadow
+    local shadow = New("Frame", {
+        Size = UDim2.fromOffset(592, 456),
+        Position = UDim2.new(0.5, 5, 0.5, 8),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        BackgroundColor3 = Color3.new(0, 0, 0),
+        BackgroundTransparency = 0.45,
+        Parent = screen,
+    })
+    Corner(shadow, 18)
+
     local main = New("Frame", {
         Size = UDim2.fromOffset(580, 444),
         Position = UDim2.fromScale(0.5, 0.5),
@@ -729,8 +797,8 @@ function Lib:Window(cfg)
         BackgroundColor3 = C.BG,
         Parent = screen,
     })
-    Corner(main, 12)
-    Stroke(main, C.Teal, 0.25, 1.6)
+    Corner(main, 16)
+    Stroke(main, C.Teal, 0.3, 1.6)
 
     --// title bar
     local top = New("Frame", {
@@ -738,9 +806,9 @@ function Lib:Window(cfg)
         BackgroundColor3 = C.Panel,
         Parent = main,
     })
-    Corner(top, 12)
+    Corner(top, 16)
     New("UIGradient", {
-        Color = ColorSequence.new(Color3.fromRGB(32, 33, 38), Color3.fromRGB(21, 22, 25)),
+        Color = ColorSequence.new(Color3.fromRGB(34, 35, 41), Color3.fromRGB(22, 23, 26)),
         Rotation = 90,
     }, top)
     New("Frame", {
@@ -769,7 +837,7 @@ function Lib:Window(cfg)
     })
 
     New("TextLabel", {
-        Size = UDim2.new(1, -220, 0, 22),
+        Size = UDim2.new(1, -230, 0, 22),
         Position = UDim2.fromOffset(54, 9),
         BackgroundTransparency = 1,
         Text = cfg.Title or "Huyy Aimbot",
@@ -780,7 +848,7 @@ function Lib:Window(cfg)
         Parent = top,
     })
     New("TextLabel", {
-        Size = UDim2.new(1, -220, 0, 14),
+        Size = UDim2.new(1, -230, 0, 14),
         Position = UDim2.fromOffset(54, 32),
         BackgroundTransparency = 1,
         Text = cfg.Sub or "",
@@ -793,7 +861,7 @@ function Lib:Window(cfg)
 
     local keyPill = New("Frame", {
         Size = UDim2.fromOffset(96, 22),
-        Position = UDim2.new(1, -146, 0.5, 0),
+        Position = UDim2.new(1, -148, 0.5, 0),
         AnchorPoint = Vector2.new(0, 0.5),
         BackgroundColor3 = C.Dark,
         Parent = top,
@@ -812,7 +880,7 @@ function Lib:Window(cfg)
 
     local hideBtn = New("TextButton", {
         Size = UDim2.fromOffset(30, 30),
-        Position = UDim2.new(1, -42, 0.5, 0),
+        Position = UDim2.new(1, -44, 0.5, 0),
         AnchorPoint = Vector2.new(0, 0.5),
         BackgroundColor3 = C.Gold,
         Text = "×",
@@ -822,42 +890,82 @@ function Lib:Window(cfg)
         AutoButtonColor = false,
         Parent = top,
     })
-    Corner(hideBtn, 8)
-    hideBtn.Activated:Connect(function() main.Visible = false end)
+    Corner(hideBtn, 9)
 
-    --// drag
-    top.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Mouse1
-            or input.UserInputType == Enum.UserInputType.Touch then
-            local center = main.AbsolutePosition + main.AbsoluteSize * 0.5
-            main.Position = UDim2.fromOffset(center.X, center.Y)
-            local startPos = main.Position
-            local start = input.Position
-            local c2 = On(UIS.InputChanged:Connect(function(inp)
-                if inp.UserInputType == Enum.UserInputType.Mouse1
-                    or inp.UserInputType == Enum.UserInputType.Touch then
-                    local d = inp.Position - start
-                    main.Position = UDim2.fromOffset(startPos.X.Offset + d.X, startPos.Y.Offset + d.Y)
-                end
-            end))
-            local c3 = On(UIS.InputEnded:Connect(function(inp)
-                if inp.UserInputType == Enum.UserInputType.Mouse1
-                    or inp.UserInputType == Enum.UserInputType.Touch then
-                    c2:Disconnect()
-                    c3:Disconnect()
-                end
-            end))
+    --// restore button (hien khi an menu)
+    local restoreBtn = New("TextButton", {
+        Size = UDim2.fromOffset(46, 46),
+        Position = UDim2.new(1, -66, 0.5, 0),
+        AnchorPoint = Vector2.new(0, 0.5),
+        BackgroundColor3 = C.Gold,
+        Text = "H",
+        Font = Enum.Font.GothamBlack,
+        TextSize = 22,
+        TextColor3 = C.BG,
+        AutoButtonColor = false,
+        Visible = false,
+        Parent = screen,
+    })
+    Corner(restoreBtn, 23)
+    Stroke(restoreBtn, C.BG, 0.25, 2)
+
+    local function setHidden(hidden)
+        main.Visible = not hidden
+        shadow.Visible = not hidden
+        restoreBtn.Visible = hidden
+    end
+
+    hideBtn.Activated:Connect(function() setHidden(true) end)
+    restoreBtn.Activated:Connect(function() setHidden(false) end)
+
+    --// drag: keo bang thanh title hoac thanh tab
+    local function canDragAt(x, y)
+        local ok, objs = pcall(function() return UIS:GetGuiObjectsAtPosition(x, y) end)
+        if not ok or not objs then return true end
+        for _, o in ipairs(objs) do
+            if o:IsA("TextButton") or o:IsA("TextBox") then return false end
         end
-    end)
+        return true
+    end
+
+    local function beginDrag(input)
+        if input.UserInputType ~= Enum.UserInputType.Mouse1
+            and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        if not canDragAt(input.Position.X, input.Position.Y) then return end
+
+        local center = main.AbsolutePosition + main.AbsoluteSize * 0.5
+        main.Position = UDim2.fromOffset(center.X, center.Y)
+        shadow.Position = UDim2.fromOffset(center.X + 5, center.Y + 8)
+
+        local mainStart, shadowStart, start = main.Position, shadow.Position, input.Position
+        local c2 = On(UIS.InputChanged:Connect(function(inp)
+            if inp.UserInputType == Enum.UserInputType.Mouse1
+                or inp.UserInputType == Enum.UserInputType.Touch then
+                local d = inp.Position - start
+                main.Position = UDim2.fromOffset(mainStart.X.Offset + d.X, mainStart.Y.Offset + d.Y)
+                shadow.Position = UDim2.fromOffset(shadowStart.X.Offset + d.X, shadowStart.Y.Offset + d.Y)
+            end
+        end))
+        local c3 = On(UIS.InputEnded:Connect(function(inp)
+            if inp.UserInputType == Enum.UserInputType.Mouse1
+                or inp.UserInputType == Enum.UserInputType.Touch then
+                c2:Disconnect()
+                c3:Disconnect()
+            end
+        end))
+    end
+
+    top.InputBegan:Connect(beginDrag)
 
     --// tab bar
     local tabBar = New("Frame", {
         Size = UDim2.new(1, -24, 0, 34),
         Position = UDim2.fromOffset(12, 60),
-        BackgroundColor3 = C.Dark,
+        BackgroundColor3 = C.Row,
         Parent = main,
     })
-    Corner(tabBar, 9)
+    Corner(tabBar, 10)
+    Hairline(tabBar)
     New("UIListLayout", {
         FillDirection = Enum.FillDirection.Horizontal,
         Padding = UDim.new(0, 6),
@@ -869,12 +977,14 @@ function Lib:Window(cfg)
         PaddingTop = UDim.new(0, 3), PaddingBottom = UDim.new(0, 3),
     }, tabBar)
 
+    tabBar.InputBegan:Connect(beginDrag)
+
     --// search
     local search = New("TextBox", {
         Size = UDim2.new(1, -24, 0, 28),
         Position = UDim2.fromOffset(12, 100),
         BackgroundColor3 = C.Row,
-        PlaceholderText = "  Search features...",
+        PlaceholderText = "   Search features...",
         PlaceholderColor3 = C.Sub,
         Text = "",
         Font = Enum.Font.Gotham,
@@ -884,37 +994,59 @@ function Lib:Window(cfg)
         TextXAlignment = Enum.TextXAlignment.Left,
         Parent = main,
     })
-    Corner(search, 8)
+    Corner(search, 10)
+    Hairline(search)
     local sStroke = Stroke(search, C.Gold, 0.7, 1.1)
     search.Focused:Connect(function() sStroke.Transparency = 0.05 end)
     search.FocusLost:Connect(function() sStroke.Transparency = 0.7 end)
 
-    --// status bar
-    local statusTick = New("Frame", {
-        Size = UDim2.fromOffset(3, 16),
-        Position = UDim2.new(0, 14, 1, -22),
-        BackgroundColor3 = C.Gold,
+    --// page background panel
+    New("Frame", {
+        Position = UDim2.fromOffset(12, 134),
+        Size = UDim2.new(1, -24, 1, -166),
+        BackgroundColor3 = C.Page,
         Parent = main,
+    })
+    -- (panel nay ve truoc cac page nen page luon nam tren)
+
+    --// status pill
+    local statusPill = New("Frame", {
+        Position = UDim2.new(0, 12, 1, -32),
+        Size = UDim2.new(1, -24, 0, 24),
+        BackgroundColor3 = C.Row,
+        Parent = main,
+    })
+    Corner(statusPill, 12)
+    Hairline(statusPill)
+
+    local statusTick = New("Frame", {
+        Size = UDim2.fromOffset(3, 12),
+        Position = UDim2.fromOffset(10, 6),
+        BackgroundColor3 = C.Gold,
+        Parent = statusPill,
     })
     Corner(statusTick, 2)
 
     StatusLabel = New("TextLabel", {
-        Size = UDim2.new(1, -34, 0, 16),
-        Position = UDim2.new(0, 24, 1, -21),
+        Size = UDim2.new(1, -28, 1, 0),
+        Position = UDim2.fromOffset(22, 0),
         BackgroundTransparency = 1,
-        Text = "Chuột trái: aim súng   |   Z X C V F G: aim chiêu   |   RightShift: ẩn menu",
+        Text = "Kéo thanh tiêu đề / thanh tab để di chuyển   |   RightShift: ẩn menu",
         Font = Enum.Font.Gotham,
         TextSize = 11,
         TextColor3 = C.Sub,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd,
-        Parent = main,
+        Parent = statusPill,
     })
 
     self.Main = main
+    self.Shadow = shadow
     self.Screen = screen
     self.TabBar = tabBar
     self.SearchBox = search
+    self.Restore = restoreBtn
+    self.SetHidden = setHidden
     self.Tabs = {}
     self.ActiveTab = nil
 
@@ -929,7 +1061,7 @@ end
 local Hub = Lib:Window({
     Name = "HuyyAimbot",
     Title = "Huyy Aimbot",
-    Sub = "Blox Fruit - v1.2 - Aimbot / Speed / Friends",
+    Sub = "Blox Fruit - v1.3 - Aimbot / Speed / Friends",
 })
 
 local PVP  = Hub:AddTab("PVP")
@@ -965,6 +1097,14 @@ tryBuild("PVP page", function()
     end)
 
     Hub:Toggle(PVP, "Team Check", CFG.TeamCheck, function(v) CFG.TeamCheck = v end)
+
+    local detectLabel = Hub:Label(PVP, "Targets: đang quét...")
+    task.spawn(function()
+        while Loaded do
+            detectLabel:Set("Targets trong vùng nhắm: " .. countTargets() .. "  (0 = không thấy quái/player)")
+            task.wait(1)
+        end
+    end)
 
     Hub:Section(PVP, "TARGET FILTER")
     Hub:Toggle(PVP, "Ignore Friends", CFG.IgnoreFriends, function(v) CFG.IgnoreFriends = v end)
@@ -1097,15 +1237,16 @@ end)
 --// ===================== SETTINGS PAGE =====================
 tryBuild("SETTINGS page", function()
     Hub:Section(SET, "GENERAL")
-    Hub:Label(SET, "UI Key: RightShift (hiện/ẩn)\nAim gun: giữ chuột trái\nAim skill: Z X C V F G (đổi trong PVP)")
+    Hub:Label(SET, "UI Key: RightShift (hiện/ẩn)\nKéo: thanh tiêu đề hoặc thanh tab\nAim gun: giữ chuột trái\nAim skill: Z X C V F G (đổi trong PVP)")
     Hub:Button(SET, "Unload", function()
         Loaded = false
+        pcall(function() RunService:UnbindFromRenderStep("HuyyAim") end)
         for _, c in ipairs(Connections) do pcall(function() c:Disconnect() end) end
         restoreAll()
         waterPad:Destroy()
         Hub.Screen:Destroy()
     end)
-    Hub:Label(SET, "Huyy Aimbot v1.2 - Blox Fruit")
+    Hub:Label(SET, "Huyy Aimbot v1.3 - Blox Fruit")
 end)
 
 --// ===================== CHARACTER / DEFAULTS =====================
@@ -1124,13 +1265,11 @@ if LocalPlayer.Character then
 end
 On(LocalPlayer.CharacterAdded:Connect(captureDefaults))
 
---// ===================== MAIN LOOPS =====================
-local HeldKeys = {}
-
+--// ===================== INPUT =====================
 On(UIS.InputBegan:Connect(function(input, gp)
     if not Loaded then return end
     if input.KeyCode == CFG.UIKey then
-        Hub.Main.Visible = not Hub.Main.Visible
+        Hub.SetHidden(Hub.Main.Visible)
         return
     end
     if gp then return end
@@ -1144,7 +1283,8 @@ On(UIS.InputEnded:Connect(function(input)
     HeldKeys[input.KeyCode] = nil
 end))
 
-On(RunService.RenderStepped:Connect(function()
+--// ===================== AIM LOOP (sau camera) =====================
+local function aimLoop()
     if not Loaded then return end
 
     local anyHeld = false
@@ -1157,8 +1297,16 @@ On(RunService.RenderStepped:Connect(function()
     elseif CFG.AimGun and UIS:IsMouseButtonPressed(Enum.UserInputType.Mouse1) then
         aimAt(getNearestTarget(), false)
     end
-end))
+end
 
+local bound = pcall(function()
+    RunService:BindToRenderStep("HuyyAim", Enum.RenderPriority.Camera.Value + 1, aimLoop)
+end)
+if not bound then
+    On(RunService.RenderStepped:Connect(aimLoop))
+end
+
+--// ===================== STATS LOOP =====================
 On(RunService.RenderStepped:Connect(function()
     if not Loaded then return end
     local char = LocalPlayer.Character
@@ -1192,4 +1340,4 @@ On(RunService.RenderStepped:Connect(function()
     end
 end))
 
-print("[Huyy Aimbot] loaded | RightShift = UI")
+print("[Huyy Aimbot v1.3] loaded | RightShift = UI")
