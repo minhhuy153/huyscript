@@ -327,9 +327,17 @@ function Lib:Filter(text)
     local tab = self.ActiveTab
     if not tab then return end
     text = (text or ""):lower()
+    if text == "" then
+        for _, row in ipairs(tab.Rows) do row.Visible = true end
+        return
+    end
     for _, row in ipairs(tab.Rows) do
-        local t = (SearchMap[row] or ""):lower()
-        row.Visible = (text == "") or (t:find(text, 1, true) ~= nil)
+        local t = SearchMap[row]
+        if t == nil then
+            row.Visible = true
+        else
+            row.Visible = t:lower():find(text, 1, true) ~= nil
+        end
     end
 end
 
@@ -921,7 +929,7 @@ end
 local Hub = Lib:Window({
     Name = "HuyyAimbot",
     Title = "Huyy Aimbot",
-    Sub = "Blox Fruit - Aimbot / Speed / Friends",
+    Sub = "Blox Fruit - v1.2 - Aimbot / Speed / Friends",
 })
 
 local PVP  = Hub:AddTab("PVP")
@@ -1097,7 +1105,7 @@ tryBuild("SETTINGS page", function()
         waterPad:Destroy()
         Hub.Screen:Destroy()
     end)
-    Hub:Label(SET, "Huyy Aimbot v1.1 - Blox Fruit")
+    Hub:Label(SET, "Huyy Aimbot v1.2 - Blox Fruit")
 end)
 
 --// ===================== CHARACTER / DEFAULTS =====================
